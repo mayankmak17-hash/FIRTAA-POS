@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIRTAA</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.4 system-ui,sans-serif;max-width:480px;margin:auto;padding:16px}
+input,button{font:inherit;padding:10px;margin:4px 0}
+input{width:100%;box-sizing:border-box}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #8886;padding:8px 0}
+#msg{font-weight:700}
+</style>
+</head>
+<body>
+<h1 id="title">FIRTAA</h1>
+<p id="msg" role="status"></p>
+<div id="login">
+<input id="email" type="email" placeholder="Email">
+<input id="pass" type="password" placeholder="Password">
+<button id="in">Log in</button>
+</div>
+<div id="app" hidden>
+<div id="send"></div>
+<h2>Packets</h2>
+<div id="list"></div>
+<button id="out">Log out</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Paste your two values from Supabase here
+const URL_ = 'PASTE_PROJECT_URL';
+const KEY = 'PASTE_ANON_OR_PUBLISHABLE_KEY'; // never the secret / service_role key
+const CART = 'Cart 1';
+const ITEMS = [['Dosa batter',160],['Idli',160],['Sambhar',140],['Chutney',120],['Podi',100]]; // sample prices
+
+const $ = id => document.getElementById(id);
+const say = t => $('msg').textContent = t;
+let db, me, timer;
+
+function row(text, label, fn) {
+  const d = document.createElement('div'), s = document.createElement('span');
+  d.className = 'row'; s.textContent = text; d.append(s);
+  if (label) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = async () => { b.disabled = true; await fn(); b.disabled = false; };
+    d.append(b);
+  }
+  return d;
+}
+
+async function load() {
+  const { data, error } = await db.from('packets').select('*').order('id', { ascending: false }).limit(50);
+  if (error) return say('Could not load: ' + error.message);
+  $('list').replaceChildren(...data.map(p => row(
+    `#${p.id} ${p.item}, ₹${p.price}, ${p.cart}: ${p.received_at ? 'received' : 'on the way'}`,
+    me.role === 'cart' && !p.received_at ? 'Receive' : null,
+    async () => {
+      const { error } = await db.rpc('receive_packet', { packet_id: p.id });
+      say(error ? 'Not saved: ' + error.message : 'Received');
+      await load();
+    })));
+}
+
+async function start() {
+  const { data: { user } } = await db.auth.getUser();
+  if (!user) return;
+  const { data, error } = await db.from('profiles').select('role,cart').eq('id', user.id).single();
+  if (error) return say('No role set for this login. Run part 2 of the SQL.');
+  me = data;
+  $('title').textContent = me.role === 'kitchen' ? 'Central kitchen' : me.cart;
+  $('login').hidden = true; $('app').hidden = false; say('');
+  $('send').replaceChildren(...(me.role !== 'kitchen' ? [] : ITEMS.map(([item, price]) =>
+    row(`${item}, ₹${price}`, 'Send', async () => {
+      const { error } = await db.from('packets').insert({ item, price, cart: CART });
+      say(error ? 'Not saved: ' + error.message : `${item} sent`);
+      await load();
+    }))));
+  await load();
+  clearInterval(timer); timer = setInterval(load, 10000);
+}
+
+if (!window.supabase || URL_.startsWith('PASTE')) {
+  say(window.supabase ? 'Add your Supabase URL and key in this file.' : 'No internet. Reload when connected.');
+} else {
+  db = window.supabase.createClient(URL_, KEY);
+  $('in').onclick = async () => {
+    const { error } = await db.auth.signInWithPassword({ email: $('email').value, password: $('pass').value });
+    if (error) return say(error.message);
+    start();
+  };
+  $('out').onclick = async () => { await db.auth.signOut(); location.reload(); };
+  start();
+}
+</script>
+</body>
+</html>
